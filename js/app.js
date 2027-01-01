@@ -56,6 +56,9 @@ const codeInput = (id, autocomplete) => h('input', { id, type: 'password', autoc
 const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isInstalled = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 
+// Not being able to remember the code must not keep anyone out.
+const remember = () => store.remember().catch(console.error);
+
 function setupScreen() {
   const code = codeInput('code', 'new-password');
   const again = codeInput('again', 'new-password');
@@ -68,7 +71,7 @@ function setupScreen() {
       if (code.value.length < 4) { error.textContent = 'Use at least 4 characters.'; return; }
       if (code.value !== again.value) { error.textContent = 'The two codes are different.'; return; }
       submit.disabled = true;
-      try { await store.setUp(code.value); await enter(); } catch (e) { submit.disabled = false; failed(e); }
+      try { await store.setUp(code.value); await remember(); await enter(); } catch (e) { submit.disabled = false; failed(e); }
     },
   }, lockMark(), h('h1', {}, 'Recipes'),
   isIos && !isInstalled && h('div', { class: 'notice field' }, h('span', {},
@@ -91,7 +94,7 @@ function lockScreen() {
       submit.disabled = true;
       error.textContent = '';
       try {
-        if (await store.unlock(code.value)) { await enter(); return; }
+        if (await store.unlock(code.value)) { await remember(); await enter(); return; }
         error.textContent = 'That is not the right code.';
         code.select();
       } catch (e) { failed(e); }
@@ -611,7 +614,7 @@ async function changeCode() {
 }
 
 async function settings() {
-  const stays = await store.staysUnlocked();
+  const asks = await store.asksEveryTime();
   const count = unsaved();
   const none = recipes.size === 0;
   show(
@@ -626,12 +629,12 @@ async function settings() {
       h('p', {}, 'One page with every recipe, to read or print without this app. It cannot be restored from.'),
       button('Export as a web page', () => giveFile(`recipes-${isoDate(new Date())}.html`, 'text/html', bookHtml([...recipes.values()])).catch(failed), '', { disabled: none })),
     h('section', { class: 'section' }, h('h2', {}, 'Access code'),
-      h('p', {}, 'The code encrypts the recipes on this device. The app itself is a public web page, but it holds none of your recipes.'),
-      h('div', { class: 'stack' }, button('Change the code', () => go('/code')), button('Lock now', async () => { await store.stayUnlocked(false); lockNow(); })),
+      h('p', {}, 'The code encrypts the recipes on this device, which remembers it until you lock the app. The app itself is a public web page, but it holds none of your recipes.'),
+      h('div', { class: 'stack' }, button('Change the code', () => go('/code')), button('Lock now', async () => { await store.forget(); lockNow(); })),
       h('button', {
-        type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(stays),
-        onclick: async () => { await store.stayUnlocked(!stays).catch(failed); settings(); },
-      }, 'Stay unlocked on this device', h('i'))),
+        type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(asks),
+        onclick: async () => { await store.setAskEveryTime(!asks).catch(failed); settings(); },
+      }, 'Ask for the code every time', h('i'))),
   );
 }
 
@@ -665,14 +668,14 @@ addEventListener('hashchange', event => {
   scrollTo(0, /^#?\/?$/.test(location.hash) ? overviewScroll : 0);
 });
 
-// Ask for the code again when the app was out of sight for four hours.
+// With "Ask for the code every time", also ask again when the app was out of sight for four hours.
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); leaveEditor?.(); return; }
-  if (store.isUnlocked() && hiddenAt && Date.now() - hiddenAt > 4 * 36e5 && !await store.staysUnlocked()) lockNow();
+  if (store.isUnlocked() && hiddenAt && Date.now() - hiddenAt > 4 * 36e5 && await store.asksEveryTime()) lockNow();
 });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(worker => worker.update()).catch(console.error);
 
 try {
   if (!globalThis.crypto?.subtle || !globalThis.indexedDB) throw new Error('This browser is too old for the recipe book.');

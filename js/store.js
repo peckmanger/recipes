@@ -110,14 +110,23 @@ export async function changeCode(current, next) {
   return true;
 }
 
-/** "Stay unlocked": the browser keeps the key itself; it can be used but not read out. */
+/**
+ * Once the code was right, this device remembers it: the browser keeps the data key, which can be
+ * used but not read out. Locking forgets it, and the user can choose to be asked every time.
+ */
 export async function resume() {
   key = await meta('session');
   return !!key;
 }
-export const staysUnlocked = async () => !!(await meta('session'));
-export const stayUnlocked = on => (on ? setMeta('session', key)
-  : transaction('meta', 'readwrite', tx => { tx.objectStore('meta').delete('session'); }));
+export const asksEveryTime = async () => !!(await meta('askEveryTime'));
+export async function remember() {
+  if (!await asksEveryTime()) await setMeta('session', key);
+}
+export const forget = () => transaction('meta', 'readwrite', tx => { tx.objectStore('meta').delete('session'); });
+export async function setAskEveryTime(on) {
+  await setMeta('askEveryTime', on);
+  await (on ? forget() : remember());
+}
 
 export function lock() { key = null; }
 /** Resolves once everything asked for so far is written. */

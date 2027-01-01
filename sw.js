@@ -2,7 +2,7 @@
 // makes phones fetch the new files. Other projects on this address have their own caches, so only
 // caches with this prefix are ever touched.
 const PREFIX = 'peckmanger-recipe-book-';
-const VERSION = '8caa58ff50c8';
+const VERSION = '16d5773b8cde';
 const FILES = ["./","app.css","manifest.webmanifest","js/app.js","js/export.js","js/format.js","js/grabber.js","js/import.js","js/recipe.js","js/schedule.js","js/store.js","js/ui.js","fonts/barlow-400.woff2","fonts/barlow-500.woff2","fonts/barlow-600.woff2","fonts/barlow-semi-condensed-500.woff2","fonts/barlow-semi-condensed-600.woff2","icons/apple-touch-icon.png","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","icons/icon.svg"];
 
 self.addEventListener('install', event => {

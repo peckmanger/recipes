@@ -6,6 +6,7 @@ A private recipe book for the iPhone Home Screen. Every recipe is a schedule: se
 
 - Recipes are stored only in the browser on your device, encrypted with a key made from your access code (AES-GCM, PBKDF2).
 - This repository and the published page contain the app and no recipes. Anyone can open the page, but they get their own empty book.
+- After the code was entered once, the device remembers it until you lock the app. Settings can make it ask every time.
 - Nobody can reset a forgotten code. A backup file brings the recipes back.
 - Backup files are not encrypted, so keep them somewhere private.
 - A short code can be guessed by someone who copies the phone's storage. A longer one is safer.
