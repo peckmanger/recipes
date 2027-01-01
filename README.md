@@ -28,7 +28,7 @@ The app icon is `icons/icon.svg`. The PNG files next to it are made from it, bec
 | --- | --- |
 | `js/app.js` | The screens |
 | `js/schedule.js` | Works out times and days from the meal time |
-| `js/import.js`, `js/grabber.js` | Reads recipes from websites; the grabber is the script used in the iPhone Shortcut |
+| `js/import.js` | Reads recipes from websites: page source from the iPhone Shortcut (as Base64), or copied text |
 | `js/recipe.js` | The recipe format and backup files |
 | `js/store.js` | Encrypted storage and the access code |
 | `js/export.js` | Text and web page exports |
