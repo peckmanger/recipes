@@ -22,6 +22,8 @@ npm run stamp               # after any change to the app, before committing
 
 `npm run stamp` updates the version in `sw.js`. Without it, phones keep using the old files. A test checks it.
 
+The app icon is `icons/icon.svg`. The PNG files next to it are made from it, because iPhones need a PNG for the home screen; after changing the SVG, export them again at the same sizes. `icon-maskable-512.png` holds the drawing at 80% so Android can crop it.
+
 | File | What it does |
 | --- | --- |
 | `js/app.js` | The screens |
