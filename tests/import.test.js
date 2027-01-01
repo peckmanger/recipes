@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readPaste, findMinutes, suggestSteps, fromLines } from '../js/import.js';
+import { MARK } from '../js/grabber.js';
+
+const page = (ld, extra = {}) => MARK + JSON.stringify({ url: 'https://example.org/r', title: 'Seite', ld: [typeof ld === 'string' ? ld : JSON.stringify(ld)], ...extra });
+const short = steps => steps.map(s => [s.kind, s.minutes, s.title]);
+
+test('durations in text', () => {
+  const cases = { '3 bis 3,5 Stunden schmoren': 210, '7-8 Minuten, dann 2 Minuten': 10, 'Alle 45 Minuten wenden': null, 'eine halbe Stunde': 30,
+    '1 Stunde vor der Zubereitung': null, 'ca. 1 ½ Std. ruhen': 90, 'für 25 Min. backen': 25, 'zwei Tage ziehen lassen': 2880, 'bake for 1 hour': 60,
+    'eineinhalb Stunden': 90, '180 °C und 500 g Mehl': null, 'mindestens 1 Stunde': 60, '10 Minutensteaks': null, 'nach 20 Minuten wenden': null };
+  for (const [text, minutes] of Object.entries(cases)) assert.equal(findMinutes(text), minutes, text);
+});
+
+test('sections, graphs, entities and numbered names', () => {
+  const { recipe } = readPaste(page({ '@graph': [{ '@type': 'WebPage' }, {
+    '@type': ['Recipe', 'Thing'], name: 'Zimtschnecken &amp; Guss', recipeCategory: ['Gebäck'], recipeYield: ['12', '12 Stück'], keywords: 'Winter, Hefe',
+    recipeIngredient: ['500&nbsp;g Mehl', '1 W&uuml;rfel Hefe', '2 TL Zimt'],
+    recipeInstructions: [{ '@type': 'HowToSection', name: 'Teig', itemListElement: [
+      { '@type': 'HowToStep', name: 'Schritt 1', text: 'Mehl und Hefe 10 Minuten kneten. Zugedeckt 1 Stunde gehen lassen.' }] },
+    { '@type': 'HowToStep', text: '<p>Mit Zimt bestreuen und aufrollen.</p>' }, 'Bei 180 °C ca. 25 Minuten backen.'],
+  }] }));
+  assert.deepEqual([recipe.title, recipe.type, recipe.serves, recipe.seasons, recipe.source], ['Zimtschnecken & Guss', 'baking', '12 Stück', ['winter'], 'https://example.org/r']);
+  assert.deepEqual(recipe.ingredients.map(i => i.text), ['500 g Mehl', '1 Würfel Hefe', '2 TL Zimt']);
+  assert.deepEqual(short(recipe.steps), [['work', 10, ''], ['wait', 60, 'Gehen lassen'], ['work', null, ''], ['wait', 25, 'Backen']]);
+  assert.deepEqual(recipe.steps[0].ingredients, recipe.ingredients.slice(0, 2).map(i => i.id));
+  assert.deepEqual(recipe.steps[2].ingredients, [recipe.ingredients[2].id]);
+});
+
+test('one long instruction text, with raw line breaks in the JSON', () => {
+  const { recipe } = readPaste(page('{"@type":"Recipe","name":"Brot","recipeIngredient":["Mehl"],"recipeInstructions":"1. Kneten.<br>2. Backen.\n"}'));
+  assert.deepEqual(recipe.steps.map(s => s.text), ['Kneten.', 'Backen.']);
+});
+
+test('days', () => {
+  const steps = suggestSteps([{ title: '', text: 'Am Vortag den Teig kneten.' }, { title: '', text: 'Formen.' },
+    { title: '', text: 'Über Nacht in den Kühlschrank stellen.' }, { title: '', text: 'Am nächsten Tag backen.' }]);
+  assert.deepEqual(steps.map(s => s.newDay), [false, true, false, true]);
+  assert.deepEqual([steps[2].kind, steps[2].minutes], ['wait', 720]);
+});
+
+test('plain text is sorted under its headings', () => {
+  const { lines } = readPaste('Omas Kuchen\nZutaten\n500 g\nMehl\n3 Eier\nZubereitung\nAlles verrühren und backen.\n');
+  assert.deepEqual(lines.map(l => l.use), ['skip', 'skip', 'ingredient', 'ingredient', 'ingredient', 'skip', 'step']);
+  const recipe = fromLines(lines, { title: 'Omas Kuchen' });
+  assert.deepEqual(recipe.ingredients.map(i => i.text), ['500 g Mehl', '3 Eier']);
+  assert.equal(recipe.type, 'baking');
+});
+
+test('links and empty pastes are explained', () => {
+  assert.equal(readPaste('https://example.org/rezept').problem, 'link');
+  assert.equal(readPaste('  ').problem, 'empty');
+});

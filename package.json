@@ -1,0 +1,9 @@
+{
+  "name": "recipe-book",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stamp": "node tools/stamp.mjs",
+    "test": "node --test"
+  }
+}
