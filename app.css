@@ -205,6 +205,7 @@ input::placeholder, textarea::placeholder { color: #8d9598; opacity: 1; }
 .extra-head { display: flex; align-items: center; margin-right: -10px; }
 .extra-head input { flex: 1; min-width: 0; font-weight: 600; }
 .lines { list-style: none; margin: 14px 0 20px; padding: 0; }
+.left-out summary { font-size: 18px; color: var(--muted); }
 .lines li { border-top: 1px solid var(--line); }
 .lines button { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; width: 100%; padding: 11px 0; line-height: 1.35; align-items: baseline; }
 .lines button > span:first-child { font-size: 15px; font-weight: 600; }

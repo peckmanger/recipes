@@ -88,7 +88,8 @@ export function sortable(row, label, done) {
     };
     const tick = () => {
       const edge = 90;
-      const speed = y < edge + 60 ? -8 : y > innerHeight - edge ? 8 : 0;
+      // Only towards the edge the finger is moving to, so that picking up a row near it does not scroll.
+      const speed = y < edge + 60 && y < start.clientY - 10 ? -8 : y > innerHeight - edge && y > start.clientY + 10 ? 8 : 0;
       if (speed) { scrollBy(0, speed); place(); }
       scroller = requestAnimationFrame(tick);
     };

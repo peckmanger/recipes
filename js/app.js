@@ -4,7 +4,6 @@ import { TYPES, SEASONS, duration, clock, weekday, isoDate, isHeading, headingNa
 import { planFor, showsTimes, axisLength } from './schedule.js';
 import { newId, normalise, compareBackup, makeBackup, readBackup } from './recipe.js';
 import { readPaste, fromLines } from './import.js';
-import { GRABBER } from './grabber.js';
 import { recipeText, bookHtml } from './export.js';
 import { recipes, drafts, go, goInstead, show, failed, percent, track, timeSummary, chip, header, planner } from './parts.js';
 import { editor } from './editor.js';
@@ -274,12 +273,21 @@ async function startDraft(recipe) {
 
 /* ---------- Add and import ---------- */
 
-function takePaste(text) {
+const SHORTCUT = 'Copy recipe';
+
+async function takePaste(text) {
   const result = readPaste(text);
   if (result.recipe) return startDraft({ ...result.recipe, imported: true });
   if (result.lines) return sortScreen(result.lines, result.page);
-  toast(result.problem === 'link'
-    ? 'This is only a link. Use the Shortcut in Safari, or copy the text of the page.'
+  if (result.problem === 'link') {
+    const answer = await ask('This is only a link', 'The Copy recipe shortcut can fetch the page. When it says the recipe is copied, come back here and tap Paste again.',
+      [['Fetch it', 'run', 'primary'], ['I don’t have the shortcut yet', 'setup']]);
+    if (answer === 'run') location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(SHORTCUT)}&input=text&text=${encodeURIComponent(text.trim())}`;
+    if (answer === 'setup') go('/shortcut');
+    return;
+  }
+  toast(result.problem === 'page'
+    ? 'This website did not hand over the recipe. Select and copy the text of the page instead.'
     : 'There is no recipe in what was copied.');
 }
 
@@ -294,29 +302,35 @@ function addScreen() {
     header('Add a recipe', '/'),
     h('div', { class: 'stack spaced' }, button('Write it down', () => startDraft(normalise({ id: newId() })), 'primary')),
     h('section', { class: 'section' }, h('h2', {}, 'From a website'),
-      h('ol', { class: 'howto' }, h('li', {}, 'Open the recipe in Safari.'), h('li', {}, 'Tap Share, then Copy recipe.'), h('li', {}, 'Come back here and paste.')),
+      h('ol', { class: 'howto' },
+        h('li', {}, 'In Safari, tap Share, then Copy recipe. Without the shortcut, select all the text of the page and copy it.'),
+        h('li', {}, 'Come back here and paste. Menus, adverts and comments are left out.')),
       button('Paste recipe', paste),
       h('div', { class: 'spaced' }, field),
       h('div', { class: 'spaced' }, button('Use this text', () => takePaste(field.value)))),
     h('section', { class: 'section' }, h('h2', {}, 'Set up Copy recipe'),
-      h('p', {}, 'Once per iPhone. It adds a Shortcut to Safari’s share sheet.'),
+      h('p', {}, 'A shortcut you make once per iPhone. It reads recipes more exactly than copied text.'),
       h('div', { class: 'stack' }, button('Show me how', () => go('/shortcut')))),
   );
 }
 
 function shortcutScreen() {
+  const action = (name, ...rest) => h('li', {}, 'Add the action ', h('b', {}, name), ...rest);
   show(
     header('Set up Copy recipe', '/add'),
+    h('p', { class: 'spaced' }, 'If you made the earlier version with a script, delete it first. This one needs no script and no change in Settings.'),
     h('ol', { class: 'howto' },
-      h('li', {}, 'In the Settings app, open Shortcuts, then Advanced, and turn on Allow Running Scripts. On newer versions, Shortcuts is listed under Apps.'),
-      h('li', {}, 'Copy the script with the button below.'),
-      h('li', {}, 'In the Shortcuts app, tap + and name the new shortcut Copy recipe.'),
-      h('li', {}, 'Add the action Run JavaScript on Webpage. Delete the example text in it and paste the script.'),
-      h('li', {}, 'Add the action Copy to Clipboard below it.'),
-      h('li', {}, 'Open the shortcut’s details and turn on Show in Share Sheet. Under Receive, leave only Safari webpages switched on.'),
-      h('li', {}, 'Tap Done. The first time you use it on a website, iOS asks for permission.')),
-    button('Copy the script', () => copy(GRABBER, 'Script copied'), 'primary'),
-    h('div', { class: 'field' }, h('p', { class: 'label' }, 'The script reads the recipe on the open page and copies it. It sends nothing anywhere.'), h('pre', {}, GRABBER)),
+      h('li', {}, 'In the Shortcuts app, tap + and name the new shortcut ', h('b', {}, SHORTCUT), '.'),
+      h('li', {}, 'Open its details (the i button) and turn on ', h('b', {}, 'Show in Share Sheet'), '. A Receive block appears at the top.'),
+      h('li', {}, 'In that block, leave only URLs and Safari webpages switched on. Set If there’s no input to ', h('b', {}, 'Get Clipboard'), '.'),
+      action('Get Contents of URL', '. Its address must be Shortcut Input.'),
+      action('Base64 Encode', '. It must say Encode, and use Contents of URL.'),
+      action('Copy to Clipboard', ', with Base64 Encoded.'),
+      action('Show Notification', ' and write: Recipe copied.'),
+      h('li', {}, 'Tap Done.')),
+    h('p', {}, 'To use it, open a recipe in Safari and tap Share, then Copy recipe. Or copy the link of a recipe and run the shortcut. The first time on each website, iOS asks whether it may connect. Allow it.'),
+    h('p', { class: 'muted spaced' }, 'You should see “Recipe copied” each time. If you don’t, the shortcut stopped at one of its actions.'),
+    h('div', { class: 'stack' }, button('Copy the name', () => copy(SHORTCUT, 'Name copied'))),
   );
 }
 
@@ -324,22 +338,34 @@ const USES = { ingredient: 'Ingredient', step: 'Step', skip: 'Leave out' };
 
 function sortScreen(lines, page) {
   const title = h('input', { id: 'name', value: page.title || '', autocomplete: 'off' });
-  const rows = lines.map(line => {
+  const count = use => lines.filter(l => l.use === use).length;
+  const summary = h('p', { class: 'muted spaced' });
+  const sum = () => { summary.textContent = `${count('ingredient')} lines for ingredients, ${count('step')} for steps. Tap a line to change what it is.`; };
+  sum();
+  const nothing = lines.every(l => l.use === 'skip');
+  const rowOf = line => {
     const label = h('span');
     const row = h('button', { type: 'button', onclick: () => {
       const order = Object.keys(USES);
       line.use = order[(order.indexOf(line.use) + 1) % order.length];
       paint();
+      sum();
     } }, label, h('span', {}, line.text));
     const paint = () => { label.textContent = USES[line.use]; row.className = line.use === 'step' ? 'step-line' : line.use; };
     paint();
     return h('li', {}, row);
-  });
+  };
+  const list = some => h('ul', { class: 'lines' }, some.map(rowOf));
+  const kept = lines.filter(l => l.use !== 'skip');
+  const left = lines.filter(l => l.use === 'skip');
   show(
-    header('Sort the text', '/'),
-    h('p', { class: 'muted spaced' }, 'This page has no recipe data the app can read by itself. Tap a line to change what it is.'),
+    header('Check the text', '/'),
+    nothing && h('p', { class: 'spaced' }, 'The app could not tell which lines are the recipe, so here is everything that was copied.'),
+    summary,
     h('div', { class: 'field' }, h('label', { for: 'name' }, 'Name'), title),
-    h('ul', { class: 'lines' }, rows),
+    kept.length > 0 && list(kept),
+    nothing ? list(left) : left.length > 0 && h('details', { class: 'ingredients left-out' },
+      h('summary', {}, `Left out, ${left.length} line${left.length === 1 ? '' : 's'}`, icon('open')), list(left)),
     button('Continue', () => {
       if (!lines.some(l => l.use !== 'skip')) { toast('Mark at least one ingredient or step.'); return; }
       startDraft({ ...fromLines(lines, { ...page, title: title.value }), imported: true });
