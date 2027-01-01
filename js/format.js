@@ -6,7 +6,7 @@ export const TYPES = [
   ['basic', 'Sauces and basics', 'Sauce or basic'],
   ['drink', 'Drinks', 'Drink'],
 ];
-export const SEASONS = [['summer', 'Summer'], ['autumn', 'Autumn'], ['winter', 'Winter']];
+export const SEASONS = [['spring', 'Spring'], ['summer', 'Summer'], ['autumn', 'Autumn'], ['winter', 'Winter']];
 
 /** 45 -> "45 min", 180 -> "3 h", 855 -> "14 h 15", 4500 -> "3 d 3 h" */
 export function duration(minutes) {
@@ -34,3 +34,4 @@ export function when(d, now = new Date()) {
 }
 
 export const isHeading = ingredient => /:\s*$/.test(ingredient.text);
+export const headingName = ingredient => ingredient.text.replace(/\s*:\s*$/, '');

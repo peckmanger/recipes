@@ -52,3 +52,8 @@ test('links and empty pastes are explained', () => {
   assert.equal(readPaste('https://example.org/rezept').problem, 'link');
   assert.equal(readPaste('  ').problem, 'empty');
 });
+
+test('preheating becomes a quick task right before the oven is needed', () => {
+  const steps = suggestSteps([{ title: '', text: 'Backofen auf 180 °C vorheizen. Alles verrühren.' }, { title: '', text: '25 Minuten backen.' }]);
+  assert.deepEqual(short(steps), [['work', null, ''], ['quick', 15, 'Ofen vorheizen'], ['wait', 25, 'Backen']]);
+});

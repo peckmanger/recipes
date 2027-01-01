@@ -1,50 +1,21 @@
 import * as store from './store.js';
 import { h, icon, iconButton, button, toast, hideToast, ask, giveFile, giveText, copy, pickFile } from './ui.js';
-import { TYPES, SEASONS, duration, clock, weekday, when, localInput, isoDate, isHeading } from './format.js';
-import { schedule, mealTime, axisLength } from './schedule.js';
-import { newId, newStep, normalise, updateIngredients, compareBackup, makeBackup, readBackup } from './recipe.js';
+import { TYPES, SEASONS, duration, clock, weekday, isoDate, isHeading, headingName } from './format.js';
+import { planFor, showsTimes, axisLength } from './schedule.js';
+import { newId, normalise, compareBackup, makeBackup, readBackup } from './recipe.js';
 import { readPaste, fromLines } from './import.js';
 import { GRABBER } from './grabber.js';
 import { recipeText, bookHtml } from './export.js';
+import { recipes, drafts, go, goInstead, show, failed, percent, track, timeSummary, chip, header, planner } from './parts.js';
+import { editor } from './editor.js';
 
 const app = document.getElementById('app');
-const recipes = new Map();
-const drafts = new Map();
 let season = 'all';
 let search = null; // null while the search field is closed
 let openIngredients = null; // recipe id whose ingredient list is open
 let leaveEditor = null; // stores the open draft at once
-
-const go = path => { location.hash = path; };
-// Leaves a finished form out of the history, so that swiping back does not reopen it.
-const goInstead = path => { location.replace(`#${path}`); };
-const show = (...nodes) => { app.replaceChildren(...nodes.flat().filter(Boolean)); };
-const failed = error => { console.error(error); toast(`That did not work: ${error.message || error}`); };
 const recent = new Date(0);
 let lastBackup = null;
-
-/* ---------- Shared pieces ---------- */
-
-const percent = (part, whole) => `${(part / whole) * 100}%`;
-
-function track(plan, axis, tall = false) {
-  return h('div', { class: `track${tall ? ' tall' : ''}${plan.total > axis ? ' long' : ''}`, 'aria-hidden': 'true' },
-    plan.items.filter(i => i.minutes).map(i => h('span', { class: i.kind, style: { width: percent(i.minutes, axis) } })));
-}
-
-function timeSummary(plan) {
-  if (!plan.items.length) return ['no steps yet'];
-  if (!plan.total) return ['no times yet'];
-  const work = plan.work === plan.total ? ', all work' : `, ${duration(plan.work)} work`;
-  return [h('b', {}, duration(plan.total)), plan.untimed ? `, ${plan.untimed} untimed` : work];
-}
-
-const chip = (label, pressed, onclick) =>
-  h('button', { type: 'button', class: 'chip', 'aria-pressed': String(pressed), onclick }, label);
-
-const header = (title, backTo, ...actions) => h('div', { class: 'bar flush' },
-  iconButton('back', 'Back', () => go(backTo)), title && h('h2', {}, title),
-  actions.length ? h('div', { class: 'bar' }, actions) : h('span', { class: 'icon' }));
 
 /* ---------- Access code ---------- */
 
@@ -130,7 +101,7 @@ async function enter() {
 /* ---------- Overview ---------- */
 
 const matches = (r, words) => {
-  const text = `${r.title} ${r.ingredients.map(i => i.text).join(' ')} ${r.notes}`.toLocaleLowerCase('de');
+  const text = `${r.title} ${r.ingredients.map(i => i.text).join(' ')} ${r.notes} ${(r.sections || []).map(s => `${s.title} ${s.text}`).join(' ')}`.toLocaleLowerCase('de');
   return words.every(w => text.includes(w));
 };
 
@@ -150,7 +121,7 @@ function overview() {
     const shown = [...recipes.values()]
       .filter(r => season === 'all' || !r.seasons.length || r.seasons.includes(season))
       .filter(r => matches(r, words))
-      .map(r => ({ r, plan: schedule(r.steps, mealTime(r)) }));
+      .map(r => ({ r, plan: planFor(r) }));
     const axis = axisLength(shown.map(s => s.plan.total));
     const row = ({ r, plan }) => h('a', { class: 'row', href: `#/recipe/${r.id}` },
       h('span', { class: 'row-head' }, h('span', { class: 'row-title', lang: 'de' }, r.title),
@@ -161,7 +132,8 @@ function overview() {
       return rows.length && h('section', { class: 'group' }, h('h2', {}, label), rows.map(row));
     });
     list.replaceChildren(...(shown.length ? [axisLabels(axis), ...groups.filter(Boolean),
-      h('div', { class: 'legend' }, h('span', {}, h('i'), 'You work'), h('span', {}, h('i', { class: 'wait' }), 'It rests or cooks'))]
+      h('div', { class: 'legend' }, h('span', {}, h('i'), 'You work'), h('span', {}, h('i', { class: 'wait' }), 'It rests or cooks'),
+        shown.some(s => s.plan.items.some(i => i.kind === 'quick')) && h('span', {}, h('i', { class: 'quick' }), 'Quick'))]
       : [h('p', { class: 'muted' }, words.length ? 'No recipe matches this search.' : 'No recipes for this season yet.')]));
   };
 
@@ -216,48 +188,55 @@ function timelineLabels(plan) {
   return [h('div', { class: 'timeline-labels' }, labels.map(l => h('span', { style: l.style }, l.text))), marks];
 }
 
-function stepBlock(item, recipe) {
+function stepBlock(item, recipe, number) {
   const { step, minutes } = item;
-  const uses = step ? recipe.ingredients.filter(i => step.ingredients.includes(i.id)).map(i => i.text).join(', ') : '';
-  const usesLine = uses && h('p', { class: 'uses' }, uses);
-  const time = h('time', {}, clock(item.start));
+  if (item.lead) return null;
+  const timed = showsTimes(recipe);
+  const uses = step ? recipe.ingredients.filter(i => step.ingredients.includes(i.id)) : [];
+  const usesList = uses.length > 0 && h('ul', { class: 'uses' }, uses.map(i => h('li', {}, i.text)));
+  const late = timed && item.late && h('p', { class: 'missed' }, recipe.planBy === 'start'
+    ? `Set for ${step.startsAt}, but the steps before end at ${clock(item.start)}.`
+    : `Set for ${step.startsAt}, but it has to start at ${clock(item.start)} to eat on time.`);
+  const side = timed ? h('time', {}, clock(item.start)) : h('span', { class: 'number' }, number || '');
+  if (item.kind === 'quick') {
+    return h('div', { class: 'slot' }, side, h('div', { class: 'block quick' },
+      h('div', { class: 'block-head' }, h('h3', {}, step.title || 'Quick task'), h('span', {}, minutes ? `${duration(minutes)} before` : 'in between')),
+      step.text && h('p', {}, step.text), usesList));
+  }
   if (item.kind === 'wait') {
     const height = Math.min(150, Math.round(70 + 22 * Math.log2(1 + minutes / 60)));
-    return h('div', { class: 'slot' }, time, h('div', { class: 'block wait', style: { 'min-height': `${height}px` } }, h('div', {},
-      h('div', { class: 'block-head' }, h('h3', {}, step ? step.title || 'Rest' : 'Until the next day'),
+    const overnight = item.start.toDateString() !== item.end.toDateString();
+    return h('div', { class: 'slot' }, side, h('div', { class: 'block wait', style: { 'min-height': `${height}px` } }, h('div', {},
+      h('div', { class: 'block-head' }, h('h3', {}, step ? step.title || 'Rest' : overnight ? 'Until the next day' : 'Time in between'),
         h('span', { class: minutes ? 'num' : 'none' }, minutes ? duration(minutes) : 'no time set')),
-      step?.text && h('p', {}, step.text), usesLine)));
+      step?.text && h('p', {}, step.text), late, usesList)));
   }
   const length = h('span', {}, minutes ? duration(minutes) : 'no time set');
-  return h('div', { class: 'slot' }, time, h('div', { class: 'block work' },
-    h('div', { class: 'block-head' }, h('h3', {}, step.title || `Step ${item.index + 1}`), length),
-    step.text && h('p', {}, step.text), usesLine));
+  return h('div', { class: 'slot' }, side, h('div', { class: 'block work' },
+    h('div', { class: 'block-head' }, h('h3', {}, step.title || `Step ${number}`), length),
+    step.text && h('p', {}, step.text), late, usesList));
 }
 
 function recipeScreen(id) {
   const recipe = recipes.get(id);
   if (!recipe) { go('/'); return; }
-  const startText = h('b');
-  const startLabel = h('small', {}, 'Start');
-  const eatText = h('b');
   const body = h('div');
-  const input = h('input', { type: 'datetime-local', 'aria-label': 'Meal time' });
 
   const update = () => {
-    const plan = schedule(recipe.steps, mealTime(recipe));
-    startText.textContent = when(plan.start);
-    startLabel.textContent = plan.start < new Date() ? 'Start, already past' : 'Start';
-    eatText.textContent = when(plan.end);
-    const [labels, marks] = plan.total ? timelineLabels(plan) : [];
+    const plan = planFor(recipe);
+    const timed = showsTimes(recipe);
+    const [labels, marks] = plan.total && timed ? timelineLabels(plan) : [];
     const days = [];
     for (const item of plan.items) (days[item.day] ||= []).push(item);
+    const numbers = new Map(recipe.steps.filter(s => s.kind !== 'quick').map((s, n) => [s, n + 1]));
     body.replaceChildren(...[
       plan.untimed > 0 && h('p', { class: 'hint' }, plan.untimed === 1 ? 'One step has no time yet, so allow more time.' : `${plan.untimed} steps have no time yet, so allow more time.`),
-      plan.total > 0 && h('div', { class: 'timeline', 'aria-hidden': 'true' }, labels, h('div', { class: 'timeline-bar' }, track(plan, plan.total, true), marks)),
+      !timed && plan.total > 0 && h('p', { class: 'sum' }, timeSummary(plan)),
+      plan.total > 0 && h('div', { class: `timeline${timed ? '' : ' plain'}`, 'aria-hidden': 'true' }, labels, h('div', { class: 'timeline-bar' }, track(plan, plan.total, true), marks)),
       ingredientList(),
       ...days.map((items, day) => h('section', { class: 'day' },
-        h('h2', {}, plan.days > 1 ? [`Day ${day} `, h('small', {}, weekday(items[0].start))] : weekday(items[0].start)),
-        items.map(item => stepBlock(item, recipe)))).filter(Boolean),
+        (timed || plan.days > 1) && h('h2', {}, plan.days > 1 ? [`Day ${day} `, timed && h('small', {}, weekday(items[0].start))] : weekday(items[0].start)),
+        items.map(item => stepBlock(item, recipe, numbers.get(item.step))))).filter(Boolean),
     ].filter(Boolean));
   };
   const ingredientList = () => {
@@ -265,17 +244,9 @@ function recipeScreen(id) {
     const count = recipe.ingredients.filter(i => !isHeading(i)).length;
     return h('details', { class: 'ingredients', open: openIngredients === id, ontoggle: event => { openIngredients = event.target.open ? id : null; } },
       h('summary', {}, `${count} ingredient${count === 1 ? '' : 's'}`, icon('open')),
-      h('ul', {}, recipe.ingredients.map(i => h('li', { class: isHeading(i) && 'heading' }, i.text))));
+      h('ul', {}, recipe.ingredients.map(i => h('li', { class: isHeading(i) && 'heading' }, isHeading(i) ? headingName(i) : i.text))));
   };
-
-  input.value = localInput(mealTime(recipe));
-  input.addEventListener('change', () => {
-    recipe.mealAt = input.value || null;
-    if (!input.value) input.value = localInput(mealTime(recipe));
-    store.saveRecipes([recipe]).catch(failed);
-    update();
-  });
-  if (matchMedia('(pointer: fine)').matches) input.addEventListener('click', () => { try { input.showPicker(); } catch { /* typing still works */ } });
+  const plans = planner(recipe, () => { store.saveRecipes([recipe]).catch(failed); update(); });
 
   const facts = [recipe.serves, ...SEASONS.filter(s => recipe.seasons.includes(s[0])).map(s => s[1])].filter(Boolean).join(', ');
   update();
@@ -285,189 +256,12 @@ function recipeScreen(id) {
       iconButton('edit', 'Edit recipe', () => go(`/edit/${id}`)))),
     h('h1', { class: 'recipe-title', lang: 'de' }, recipe.title),
     facts && h('p', { class: 'facts' }, facts),
-    recipe.steps.length > 0 && h('div', { class: 'times' },
-      h('div', { class: 'time-box' }, startLabel, startText),
-      h('div', { class: 'time-box eat' }, h('small', {}, 'Eat, tap to change'), eatText, input)),
+    recipe.steps.length > 0 && plans.box,
     body,
     recipe.notes && h('section', { class: 'after' }, h('h2', {}, 'Notes'), h('p', {}, recipe.notes)),
+    recipe.sections?.length > 0 && h('div', { class: 'after extras' }, recipe.sections.map(s => h('details', { class: 'ingredients' },
+      h('summary', {}, s.title || 'More', icon('open')), h('p', {}, s.text)))),
     recipe.source && h('p', { class: 'after muted' }, 'From ', h('a', { href: recipe.source, target: '_blank', rel: 'noopener noreferrer' }, new URL(recipe.source).hostname.replace(/^www\./, ''))),
-  );
-}
-
-/* ---------- Editor ---------- */
-
-function editor(id) {
-  const saved = recipes.get(id);
-  const draft = structuredClone(drafts.get(id) || saved || null);
-  if (!draft) { go('/'); return; }
-  let changed = drafts.has(id);
-  let timer = null;
-  let openStep = null;
-
-  const keep = () => {
-    if (!timer) return;
-    clearTimeout(timer);
-    timer = null;
-    store.saveDraft(draft).catch(failed);
-  };
-  const touch = () => {
-    changed = true;
-    drafts.set(id, draft);
-    clearTimeout(timer);
-    timer = setTimeout(keep, 500);
-  };
-  const forget = () => { clearTimeout(timer); timer = null; changed = false; drafts.delete(id); };
-  leaveEditor = keep;
-
-  const save = async () => {
-    const recipe = normalise(draft);
-    if (!recipe.title) { toast('Give the recipe a name first.'); title.focus(); return; }
-    recipe.updatedAt = new Date().toISOString();
-    clearTimeout(timer);
-    timer = null;
-    try {
-      await store.saveRecipes([recipe]);
-      forget();
-      recipes.set(id, recipe);
-      await store.deleteDraft(id);
-      goInstead(`/recipe/${id}`);
-    } catch (error) { failed(error); }
-  };
-  const cancel = async () => {
-    if (changed) {
-      const answer = await ask(saved ? 'Discard your changes?' : 'Discard this recipe?', '', [['Discard', 'yes', 'danger'], ['Finish it later', 'later']]);
-      if (!answer) return;
-      if (answer === 'later') { keep(); goInstead('/'); return; }
-      forget();
-      await store.deleteDraft(id);
-    }
-    goInstead(saved ? `/recipe/${id}` : '/');
-  };
-  const remove = async () => {
-    if (!await ask('Delete this recipe?', 'It stays in backups you made earlier.', [['Delete', 'yes', 'danger']])) return;
-    try {
-      forget();
-      await store.deleteRecipe(id);
-      recipes.delete(id);
-      goInstead('/');
-    } catch (error) { failed(error); }
-  };
-
-  const bind = (target, name, props = {}) => ({ ...props, value: target[name] ?? '', oninput: event => { target[name] = event.target.value; touch(); } });
-  const choice = (label, pairs, isOn, pick, hint) => {
-    const box = h('div', { class: 'chips', role: 'group', 'aria-label': label });
-    const fill = () => box.replaceChildren(...pairs.map(([value, text]) => chip(text, isOn(value), () => { pick(value); touch(); fill(); })));
-    fill();
-    return h('div', { class: 'field' }, h('span', { class: 'label' }, label), box, hint && h('p', { class: 'hint' }, hint));
-  };
-
-  const title = h('input', bind(draft, 'title', { id: 'title', autocomplete: 'off', autocapitalize: 'sentences' }));
-
-  /* Steps */
-  const stepsBox = h('div', { class: 'steps' });
-  const summary = h('div');
-  const updateSummary = () => {
-    const plan = schedule(draft.steps, mealTime(draft));
-    summary.replaceChildren(...(plan.total ? [h('p', { class: 'hint' }, timeSummary(plan), plan.days > 1 && `, over ${plan.days} days`), h('div', { class: 'spaced' }, track(plan, plan.total))] : []));
-    return plan;
-  };
-  const drawSteps = () => {
-    const plan = updateSummary();
-    const dayOf = new Map(plan.items.filter(i => i.step).map(i => [i.index, i.day]));
-    stepsBox.replaceChildren(...draft.steps.flatMap((step, index) => [
-      plan.days > 1 && dayOf.get(index) !== dayOf.get(index - 1) && h('p', { class: 'day-mark' }, `Day ${dayOf.get(index)}`),
-      stepCard(step, index),
-    ]).filter(Boolean));
-  };
-  const move = (index, by) => {
-    const [step] = draft.steps.splice(index, 1);
-    draft.steps.splice(index + by, 0, step);
-    touch();
-    drawSteps();
-  };
-  const stepCard = (step, index) => {
-    const isOpen = openStep === step.id;
-    const row = h('button', {
-      type: 'button', class: 'step-row', 'aria-expanded': String(isOpen),
-      onclick: () => { openStep = isOpen ? null : step.id; drawSteps(); },
-    }, h('span', {}, step.title || step.text || `Step ${index + 1}`),
-    step.minutes ? h('span', {}, duration(step.minutes)) : h('span', { class: 'unset' }, 'Set time'));
-    if (!isOpen) return h('div', { class: `step ${step.kind}` }, row);
-
-    const hours = h('input', { type: 'text', inputmode: 'numeric', 'aria-label': 'Hours', maxlength: 3, value: step.minutes ? String(Math.floor(step.minutes / 60)) : '', placeholder: '0' });
-    const minutes = h('input', { type: 'text', inputmode: 'numeric', 'aria-label': 'Minutes', maxlength: 4, value: step.minutes ? String(step.minutes % 60) : '', placeholder: '0' });
-    const setLength = () => {
-      step.minutes = (parseInt(hours.value, 10) || 0) * 60 + (parseInt(minutes.value, 10) || 0) || null;
-      touch();
-      updateSummary();
-    };
-    hours.addEventListener('input', setLength);
-    minutes.addEventListener('input', setLength);
-    const flag = (name, on) => () => { step[name] = on; touch(); drawSteps(); };
-    const linkable = draft.ingredients.filter(i => i.text.trim() && !isHeading(i));
-
-    return h('div', { class: `step ${step.kind}` }, row, h('div', { class: 'step-form' },
-      h('div', { class: 'field' }, h('label', { for: 'step-title' }, 'Short name'), h('input', bind(step, 'title', { id: 'step-title', autocomplete: 'off' }))),
-      h('div', { class: 'field' }, h('label', { for: 'step-text' }, 'What to do'), h('textarea', bind(step, 'text', { id: 'step-text', rows: 4 }))),
-      h('div', { class: 'field' }, h('div', { class: 'chips' },
-        chip('You work', step.kind === 'work', flag('kind', 'work')), chip('It rests or cooks', step.kind === 'wait', flag('kind', 'wait')))),
-      h('div', { class: 'field' }, h('span', { class: 'label' }, 'How long'), h('div', { class: 'length' }, hours, 'h', minutes, 'min',
-        step.kind === 'wait' && h('button', { type: 'button', class: 'chip', onclick: () => { step.minutes = 720; touch(); drawSteps(); } }, 'Overnight'))),
-      index > 0 && h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(step.newDay), onclick: flag('newDay', !step.newDay) },
-        'Starts on a new day', h('i')),
-      linkable.length > 0 && h('div', { class: 'field' }, h('span', { class: 'label' }, 'Ingredients used here'), h('div', { class: 'chips uses-chips' },
-        linkable.map(i => {
-          const toggle = chip(i.text, step.ingredients.includes(i.id), () => {
-            const on = !step.ingredients.includes(i.id);
-            step.ingredients = on ? [...step.ingredients, i.id] : step.ingredients.filter(x => x !== i.id);
-            toggle.setAttribute('aria-pressed', String(on));
-            touch();
-          });
-          return toggle;
-        }))),
-      h('div', { class: 'step-tools' }, h('div', { class: 'bar' },
-        iconButton('up', 'Move step up', () => move(index, -1), { disabled: index === 0 }),
-        iconButton('down', 'Move step down', () => move(index, 1), { disabled: index === draft.steps.length - 1 })),
-      h('div', { class: 'bar' },
-        iconButton('trash', 'Delete step', async () => {
-          if ((step.title || step.text) && !await ask('Delete this step?', '', [['Delete', 'yes', 'danger']])) return;
-          draft.steps.splice(draft.steps.indexOf(step), 1);
-          touch();
-          drawSteps();
-        })))));
-  };
-  const addStep = () => {
-    const step = newStep();
-    draft.steps.push(step);
-    openStep = step.id;
-    touch();
-    drawSteps();
-    stepsBox.querySelector('#step-title')?.focus();
-  };
-
-  const ingredients = h('textarea', {
-    id: 'ingredients', rows: Math.min(18, Math.max(5, draft.ingredients.length + 1)), placeholder: '500 g Mehl\n250 ml Milch',
-    value: draft.ingredients.map(i => i.text).join('\n'),
-    oninput: event => { draft.ingredients = updateIngredients(draft.ingredients, event.target.value); touch(); },
-    onchange: () => drawSteps(),
-  });
-
-  drawSteps();
-  show(
-    h('div', { class: 'bar edit-bar' }, iconButton('close', 'Cancel', cancel), h('h2', {}, saved ? 'Edit recipe' : 'New recipe'), button('Save', save, 'primary small')),
-    draft.imported && h('div', { class: 'notice' }, h('span', {}, 'Check the steps before saving. Times and rests are guesses from the text.')),
-    h('div', {}, h('label', { for: 'title' }, 'Name'), title),
-    choice('Type', TYPES.map(([value, , one]) => [value, one]), v => draft.type === v, v => { draft.type = v; }),
-    choice('Season', SEASONS, v => draft.seasons.includes(v),
-      v => { draft.seasons = draft.seasons.includes(v) ? draft.seasons.filter(s => s !== v) : [...draft.seasons, v]; },
-      'Choose none for a recipe that suits the whole year.'),
-    h('div', { class: 'field' }, h('label', { for: 'serves' }, 'Makes'), h('input', bind(draft, 'serves', { id: 'serves', placeholder: '4 Portionen', autocomplete: 'off' }))),
-    h('div', { class: 'field' }, h('label', { for: 'ingredients' }, 'Ingredients, one per line'), ingredients,
-      h('p', { class: 'hint' }, 'End a line with a colon to make it a heading.')),
-    h('div', { class: 'field' }, h('h2', {}, 'Steps'), summary, stepsBox, h('div', { class: 'spaced' }, button('Add a step', addStep))),
-    h('div', { class: 'field' }, h('label', { for: 'notes' }, 'Notes'), h('textarea', bind(draft, 'notes', { id: 'notes', rows: 3 }))),
-    h('div', { class: 'field' }, h('label', { for: 'source' }, 'Web address'), h('input', bind(draft, 'source', { id: 'source', type: 'url', autocomplete: 'off', placeholder: 'https://' }))),
-    saved && h('div', { class: 'field' }, button('Delete recipe', remove, 'danger')),
   );
 }
 
@@ -654,18 +448,21 @@ function route() {
   leaveEditor?.();
   leaveEditor = null;
   document.querySelector('dialog')?.close();
-  const [, screen, id] = location.hash.replace(/^#/, '').split('/');
-  const screens = { recipe: recipeScreen, edit: editor, add: addScreen, shortcut: shortcutScreen, settings, code: changeCode };
+  const [, screen, id, part] = location.hash.replace(/^#/, '').split('/');
+  const screens = { recipe: recipeScreen, edit: () => { leaveEditor = editor(id, part); }, add: addScreen, shortcut: shortcutScreen, settings, code: changeCode };
   (Object.hasOwn(screens, screen) ? screens[screen] : overview)(id);
 }
 
-let overviewScroll = 0;
+const scrolls = new Map(); // where the overview and the editor were scrolled to
+const isOverview = hash => /^#?\/?$/.test(hash);
 addEventListener('hashchange', event => {
   hideToast();
   const from = new URL(event.oldURL).hash;
-  if (from === '' || from === '#/') overviewScroll = scrollY;
+  const to = location.hash;
+  scrolls.set(isOverview(from) ? '' : from, scrollY);
   route();
-  scrollTo(0, /^#?\/?$/.test(location.hash) ? overviewScroll : 0);
+  // Coming back from a step leads to the same place in the list of steps.
+  scrollTo(0, isOverview(to) ? scrolls.get('') || 0 : from.startsWith(`${to}/`) ? scrolls.get(to) || 0 : 0);
 });
 
 // With "Ask for the code every time", also ask again when the app was out of sight for four hours.

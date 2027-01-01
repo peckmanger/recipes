@@ -25,6 +25,8 @@ const PATHS = {
   up: ['M12 19V5M6 11l6-6 6 6'],
   down: ['M12 5v14M6 13l6 6 6-6'],
   open: ['M6 9l6 6 6-6'],
+  check: ['M5 12.5l4.5 4.5L19 7.5'],
+  grip: ['M5 9h14M5 15h14'],
   trash: ['M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13'],
 };
 
@@ -46,6 +48,81 @@ export const iconButton = (name, label, onclick, props = {}) =>
 
 export const button = (label, onclick, style = '', props = {}) =>
   h('button', { type: 'button', class: `button ${style}`, onclick, ...props }, label);
+
+/** Makes a textarea as tall as its text. */
+export function growing(area) {
+  const fit = () => { area.style.height = 'auto'; area.style.height = `${area.scrollHeight}px`; };
+  area.addEventListener('input', fit);
+  requestAnimationFrame(fit);
+  return area;
+}
+
+/**
+ * Returns a handle that drags `row` up and down among its siblings. The siblings are moved around
+ * the row, never the row itself, because Safari ends a touch whose element leaves the page.
+ * The arrow keys work too. `done` is called when the order has changed.
+ */
+export function sortable(row, label, done) {
+  const handle = h('button', { type: 'button', class: 'icon grip', 'aria-label': label }, icon('grip'));
+  handle.addEventListener('pointerdown', start => {
+    if (start.button) return;
+    start.preventDefault();
+    let y = start.clientY;
+    let moved = false;
+    let scroller;
+    const offset = y - row.getBoundingClientRect().top;
+    const place = () => {
+      row.style.transform = '';
+      const target = y - offset;
+      for (;;) {
+        const above = row.previousElementSibling;
+        const below = row.nextElementSibling;
+        const middle = other => { const box = other.getBoundingClientRect(); return box.top + box.height / 2; };
+        if (above && target < middle(above)) row.after(above);
+        else if (below && target + row.offsetHeight > middle(below)) row.before(below);
+        else break;
+        moved = true;
+      }
+      const top = row.getBoundingClientRect().top;
+      row.style.transform = `translateY(${target - top}px)`;
+    };
+    const tick = () => {
+      const edge = 90;
+      const speed = y < edge + 60 ? -8 : y > innerHeight - edge ? 8 : 0;
+      if (speed) { scrollBy(0, speed); place(); }
+      scroller = requestAnimationFrame(tick);
+    };
+    const move = event => { if (event.pointerId === start.pointerId) { y = event.clientY; place(); } };
+    const end = event => {
+      if (event.pointerId !== start.pointerId) return;
+      cancelAnimationFrame(scroller);
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', end);
+      removeEventListener('pointercancel', end);
+      row.classList.remove('dragging');
+      row.style.transform = '';
+      if (moved) done();
+    };
+    row.classList.add('dragging');
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
+    scroller = requestAnimationFrame(tick);
+  });
+  handle.addEventListener('keydown', event => {
+    const up = event.key === 'ArrowUp';
+    if (!up && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const other = up ? row.previousElementSibling : row.nextElementSibling;
+    if (!other) return;
+    if (up) row.after(other); else row.before(other);
+    const { id } = row.dataset;
+    const { parentElement } = row;
+    done();
+    parentElement.querySelector(`[data-id="${id}"] .grip`)?.focus();
+  });
+  return handle;
+}
 
 let toastTimer;
 export function toast(message) {

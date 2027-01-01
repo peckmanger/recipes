@@ -105,6 +105,8 @@ const WAITS = [
   [/köcheln|simmer/i, 'Köcheln'],
   [/\bgaren\b|\bkochen\b|\bboil\b|\bcook\b|\broast\b/i, 'Garen'],
 ];
+const PREHEAT = /vorheizen|vorgeheizt\w* werden|preheat/i;
+const OVEN = ['Backen', 'Schmoren', 'Garen'];
 const wait = text => WAITS.find(([pattern]) => pattern.test(text));
 
 function sentences(text) {
@@ -132,13 +134,14 @@ export function suggestSteps(raw) {
       const type = wait(sentence) || (OVERNIGHT.test(sentence) ? [null, 'Über Nacht'] : null);
       const last = pieces.at(-1);
       if (type && minutes >= 20) pieces.push({ kind: 'wait', text: sentence, minutes, title: type[1] });
-      else if (last && (last.kind === 'work' || !minutes)) {
+      else if (PREHEAT.test(sentence)) pieces.push({ kind: 'quick', text: sentence, minutes: minutes || 15, title: 'Ofen vorheizen' });
+      else if (last && last.kind !== 'quick' && (last.kind === 'work' || !minutes)) {
         last.text += sentence;
         if (last.kind === 'work') last.minutes = (last.minutes || 0) + (minutes || 0) || null;
       } else pieces.push({ kind: 'work', text: sentence, minutes, title: '' });
     }
     if (title && pieces.length) {
-      const owner = pieces.find(p => p.kind === 'wait' && wait(title)?.[1] === p.title) || pieces[0];
+      const owner = pieces.find(p => p.kind === 'wait' && wait(title)?.[1] === p.title) || pieces.find(p => p.kind !== 'quick') || pieces[0];
       owner.title = title;
     }
     pieces.forEach((piece, i) => {
@@ -148,6 +151,12 @@ export function suggestSteps(raw) {
       }));
     });
     nextIsNewDay = DAY_BEFORE.test(text);
+  }
+  // Recipes often mention the oven first. It only has to be hot when something goes in.
+  for (const quick of steps.filter(s => s.kind === 'quick')) {
+    const from = steps.indexOf(quick);
+    const oven = steps.findIndex((s, i) => i > from && s.kind === 'wait' && OVEN.includes(wait(s.text)?.[1]));
+    if (oven > from + 1) { steps.splice(from, 1); steps.splice(oven - 1, 0, quick); }
   }
   return steps;
 }
@@ -185,7 +194,7 @@ function build({ title, category = '', keywords = '', serves = '', source, ingre
   const recipe = normalise({
     title, serves, source,
     type: guessType(category, title),
-    seasons: [/sommer|summer|grillen/i.test(keywords) && 'summer', /herbst|autumn/i.test(keywords) && 'autumn',
+    seasons: [/frühling|frühjahr|\bspring\b(?! roll| onion)/i.test(keywords) && 'spring', /sommer|summer|grillen/i.test(keywords) && 'summer', /herbst|autumn/i.test(keywords) && 'autumn',
       /winter|weihnacht|advent|christmas/i.test(keywords) && 'winter'].filter(Boolean),
     ingredients: ingredients.map(text => ({ id: newId(), text })),
     steps: suggestSteps(steps),
